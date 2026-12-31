@@ -9,6 +9,7 @@ const R = T.radiusCm
 /** 火头和烟灰是同一个网格：根部发光，往外渐变成灰。 */
 const COAL_VERT = /* glsl */ `
 uniform float uLength, uRadius;
+uniform vec2 uDroop;
 varying vec3 vNormalW;
 varying vec3 vLocal;
 float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -24,6 +25,8 @@ void main() {
   vec3 p = vec3(position.x * uRadius, along, position.z * uRadius);
   float bump = noise(vec3(position.xz * 2.2, along * 5.0)) - 0.5;
   p.xz *= taper * (0.94 + bump * 0.2 * smoothstep(0.0, 0.3, along));
+  // 灰长了撑不住，越往末端垂得越多
+  p.xz += uDroop * along * along;
   vLocal = vec3(position.xz, along);
   vNormalW = normalize(mat3(modelMatrix) * (normal + vec3(bump, 0.0, -bump) * 0.6));
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
@@ -107,11 +110,58 @@ const charMap = canvasTexture(256, 32, (g, w, h) => {
   }
 })
 
+/** 纸边正在烧的那一圈：贴着火头最亮，参差不齐 */
+const burningMap = canvasTexture(256, 32, (g, w, h) => {
+  g.fillStyle = '#000'
+  g.fillRect(0, 0, w, h)
+  for (let x = 0; x < w; x++) {
+    const a = (x / w) * Math.PI * 2
+    const edge = h * (0.26 + 0.09 * Math.sin(a * 3) + 0.06 * Math.sin(a * 8 + 2) + 0.04 * Math.sin(a * 19))
+    const fade = g.createLinearGradient(0, 0, 0, edge)
+    fade.addColorStop(0, '#ff7a22')
+    fade.addColorStop(0.6, '#d42a06')
+    fade.addColorStop(1, '#000')
+    g.fillStyle = fade
+    g.fillRect(x, 0, 1, edge)
+  }
+})
+
 export const filterMaterial = new THREE.MeshStandardMaterial({ map: corkMap, roughness: 0.75 })
 export const filterEndMaterial = new THREE.MeshStandardMaterial({ color: 0xe9e2d0, roughness: 1 })
 const paperMaterial = new THREE.MeshStandardMaterial({ map: paperMap, roughness: 0.88 })
 
 const brokenMaterial = new THREE.MeshStandardMaterial({ map: tobaccoMap, roughness: 1 })
+
+/** 焦边平时多宽（cm） */
+const CHAR = 0.34
+
+type CoalUniforms = ReturnType<typeof coalUniforms>
+
+function coalUniforms(length: number) {
+  return {
+    uLength: { value: length },
+    uRadius: { value: R },
+    uHeat: { value: 0 },
+    uTime: { value: 0 },
+    uLit: { value: 1 },
+    uDroop: { value: new THREE.Vector2() }
+  }
+}
+
+function coalMesh(uniforms: CoalUniforms): THREE.Mesh {
+  return new THREE.Mesh(
+    new THREE.CylinderGeometry(1, 1, 1, 36, 48).translate(0, 0.5, 0),
+    new THREE.ShaderMaterial({ vertexShader: COAL_VERT, fragmentShader: COAL_FRAG, uniforms })
+  )
+}
+
+/** 断下来的一整截灰，和烟头上的一个样子，原点在中点。 */
+export function createAshPiece(length: number): THREE.Group {
+  const mesh = coalMesh(coalUniforms(length))
+  mesh.position.y = -length / 2
+  mesh.frustumCulled = false
+  return new THREE.Group().add(mesh)
+}
 
 export class CigaretteView {
   readonly root = new THREE.Group()
@@ -119,13 +169,17 @@ export class CigaretteView {
   private tobacco: THREE.Mesh
   private char: THREE.Mesh
   private coal: THREE.Mesh
-  private coalUniforms = {
-    uLength: { value: 0.1 },
-    uRadius: { value: R },
-    uHeat: { value: 0 },
-    uTime: { value: 0 },
-    uLit: { value: 1 }
-  }
+  private charMaterial = new THREE.MeshStandardMaterial({
+    map: charMap,
+    emissiveMap: burningMap,
+    emissive: 0xffffff,
+    emissiveIntensity: 0,
+    transparent: true,
+    roughness: 1
+  })
+  private coalUniforms = coalUniforms(0.1)
+  /** 灰往哪边垂、垂多少（烟自己的坐标） */
+  private droop = new THREE.Vector2()
   private burnLine = FILTER
   private ashCm = 0
 
@@ -142,13 +196,12 @@ export class CigaretteView {
       new THREE.MeshStandardMaterial({ map: tobaccoMap, roughness: 1 })
     )
     this.char = new THREE.Mesh(
-      new THREE.CylinderGeometry(R * 1.008, R * 1.012, 0.34, 40, 1, true),
-      new THREE.MeshStandardMaterial({ map: charMap, transparent: true, roughness: 1 })
+      new THREE.CylinderGeometry(R * 1.008, R * 1.012, CHAR, 40, 1, true),
+      this.charMaterial
     )
-    this.coal = new THREE.Mesh(
-      new THREE.CylinderGeometry(1, 1, 1, 36, 48).translate(0, 0.5, 0),
-      new THREE.ShaderMaterial({ vertexShader: COAL_VERT, fragmentShader: COAL_FRAG, uniforms: this.coalUniforms })
-    )
+    // 每支的焦边朝向都不一样
+    this.char.rotation.y = Math.random() * Math.PI * 2
+    this.coal = coalMesh(this.coalUniforms)
     this.coal.frustumCulled = false
     for (const mesh of [filter, this.paper]) {
       mesh.castShadow = true
@@ -162,7 +215,8 @@ export class CigaretteView {
     return this.burnLine + this.ashCm
   }
 
-  update(cigarette: Cigarette, time: number): void {
+  /** gravity：灰往哪个方向垂（世界坐标）；平放在桌面上有托着，传 null。 */
+  update(cigarette: Cigarette, time: number, gravity: THREE.Vector3 | null = null): void {
     const paperCm = Math.max(0.02, cigarette.remainingMm / 10)
     this.burnLine = FILTER + paperCm
     this.ashCm = cigarette.ashMm / 10
@@ -171,16 +225,28 @@ export class CigaretteView {
     this.paper.position.y = FILTER + paperCm / 2
     this.tobacco.position.y = this.burnLine
 
-    const touched = cigarette.state !== 'fresh' || cigarette.ignition > 0.35
+    const touched = cigarette.state !== 'fresh' || cigarette.singed
     this.tobacco.visible = !touched
     this.char.visible = touched
-    this.char.position.y = this.burnLine - 0.16
+    // 用力吸时，焦边往滤嘴这头爬，纸边烧得发红
+    const reach = 1 + 0.9 * cigarette.draw
+    this.char.scale.y = reach
+    this.char.position.y = this.burnLine + 0.01 - (CHAR / 2) * reach
+    this.charMaterial.emissiveIntensity = cigarette.state === 'dead' ? 0 : 5 * Math.max(0, cigarette.heat) ** 1.5
     this.coal.visible = touched
     this.coal.position.y = this.burnLine - 0.03
     this.coalUniforms.uLength.value = Math.max(0.14, this.ashCm + 0.03)
     this.coalUniforms.uHeat.value = cigarette.heat
     this.coalUniforms.uLit.value = cigarette.state === 'dead' ? 0 : 1
     this.coalUniforms.uTime.value = time
+
+    const sag = new THREE.Vector2()
+    if (gravity) {
+      const local = gravity.clone().applyQuaternion(this.root.quaternion.clone().invert())
+      sag.set(local.x, local.z).multiplyScalar(T.ashDroop * THREE.MathUtils.smoothstep(cigarette.ashMm, T.ashDroopMm, T.ashHeldMaxMm))
+    }
+    this.droop.lerp(sag, 0.2)
+    this.coalUniforms.uDroop.value.copy(this.droop)
   }
 
   ember(target: THREE.Vector3): THREE.Vector3 {
@@ -188,7 +254,8 @@ export class CigaretteView {
   }
 
   tip(target: THREE.Vector3): THREE.Vector3 {
-    return this.root.localToWorld(target.set(0, this.length, 0))
+    const sag = this.ashCm ** 2
+    return this.root.localToWorld(target.set(this.droop.x * sag, this.length, this.droop.y * sag))
   }
 
   dispose(): void {

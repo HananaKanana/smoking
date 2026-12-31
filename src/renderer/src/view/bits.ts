@@ -248,7 +248,7 @@ export class Bits {
   }
 
   /** 落点高度；落在缸壁上的滑回缸里。 */
-  private floorAt(p: THREE.Vector3): number {
+  floorAt(p: THREE.Vector3): number {
     const c = this.ashtray.center
     const dx = p.x - c.x
     const dz = p.z - c.z

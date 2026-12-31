@@ -14,13 +14,20 @@ export const T = {
   drawRampS: 0.45,
 
   // —— 点火 ——
-  igniteS: 0.45,
+  /** 在火上烧多久才完全点着；叼着时边吸边点，快这么多倍 */
+  igniteS: 2.4,
+  igniteLipsBoost: 1.4,
+  /** 提前拿开：烧到这个程度（1 = 点着）以上，火星多半自己燃开，以下慢慢熄灭。每次上下浮动一点 */
+  igniteTip: 0.6,
+  igniteTipJitter: 0.12,
   /** 火苗或光标离烟头这么近，打火机就自动吸附过去 */
   igniteSnapCm: 5.5,
   /** 吸附后要拉开这么远才松开 */
   igniteUnsnapCm: 8.5,
   /** 反过来拿烟去凑打火机，这么近就自动打火 */
   igniteCigaretteCm: 3.5,
+  /** 打着后手抖出这么远才算拿开 */
+  igniteCigaretteLeaveCm: 5,
 
   /** 拿着打火机快速来回一甩：合上，再甩打开。速度 cm/秒 */
   lighterFlickSpeed: 45,
@@ -45,8 +52,19 @@ export const T = {
   exhaleFullS: 3.6,
 
   // —— 烟灰 ——
-  /** 搁着时超过这个长度会自己断。拿在手里、含着时不会掉，只有弹才掉 */
+  /** 搁着时超过这个长度会自己断 */
   ashMaxMm: 24,
+  /** 拿在手里、含着时能撑到这么长；从 ashDroopMm 起慢慢往下弯，提醒该弹了 */
+  ashHeldMaxMm: 34,
+  ashDroopMm: 10,
+  /** 弯得最厉害时的弧度：末端下垂 = 这个数 × 长度(cm)² */
+  ashDroop: 0.09,
+  /** 比这长的灰整截掉下去再碎，短的直接是碎渣 */
+  ashChunkMm: 4,
+  /** 整截灰下落的加速度（cm/秒²）。比真的慢，看得清 */
+  ashFallSpeedup: 200,
+  /** 用力吸时，烟头每秒蹦几粒火星 */
+  drawSparks: 1.2,
   /** 点着的烟直接放在桌面上，把屏幕烧焦 */
   scorch: {
     /** 焦痕最大半径（cm）和长到大半的时间 */

@@ -8,6 +8,7 @@ import { Cigarette } from './sim/cigarette'
 import { Habit } from './sim/habit'
 import { Lungs } from './sim/lungs'
 import { T } from './tuning'
+import { AshChunks } from './view/ashChunks'
 import { Bits } from './view/bits'
 import { CigaretteView, createButt, createHalves } from './view/cigaretteView'
 import { Ashtray, createShadowCatcher, Lighter, Pack, type Pose } from './view/props'
@@ -32,6 +33,7 @@ interface Press {
 }
 
 const UP = new THREE.Vector3(0, 1, 0)
+const DOWN = new THREE.Vector3(0, -1, 0)
 /** 从场景指向镜头。正交镜头，物件拖到哪里大小和角度都一样 */
 const TO_CAMERA = new THREE.Vector3(0, 27, 26).normalize()
 /** 画面里的「上」 */
@@ -76,6 +78,7 @@ export class App {
   private pack = new Pack()
   private lighter = new Lighter()
   private ash = new Bits('ash', this.ashtray, 600)
+  private chunks = new AshChunks(this.ash)
   private sparks = new Bits('spark', this.ashtray, 60)
   private butts: THREE.Group[] = []
   private rings = new Rings()
@@ -274,6 +277,7 @@ export class App {
       this.glow,
       this.scorch.root,
       this.ash.mesh,
+      this.chunks.root,
       this.sparks.mesh
     )
   }
@@ -815,7 +819,7 @@ export class App {
   private clickPack(): void {
     if (!this.cigarette) {
       if (this.canTake()) this.takeCigarette()
-    } else if (this.cigarette.sim.state === 'fresh') this.returnCigarette()
+    } else if (this.cigarette.sim.pristine) this.returnCigarette()
     else if (!this.cigarette.sim.lit) {
       // 半支不要了，换一支新的
       if (!this.canTake()) return
@@ -859,7 +863,7 @@ export class App {
     if (!c) return
     c.planted = null
     this.updateZone()
-    if (c.sim.state === 'fresh' && this.zone === 'hand') {
+    if (c.sim.pristine && this.zone === 'hand') {
       this.toWorld(this.pointer)
       if (this.raycaster.intersectObject(this.pack.root, true).length > 0) return this.returnCigarette()
     }
@@ -868,6 +872,7 @@ export class App {
     const across = this.lyingOffset(this.toWorld(lying, T.radiusCm), 'ashtray').length() < FOOTPRINT.ashtray + 0.5
     if (this.zone !== 'hand' || across) {
       if (c.sim.state === 'dead') {
+        this.dropAsh(undefined, true)
         this.addButt(c.sim.remainingMm, this.offsetInBowl(2.8))
         this.removeCigarette()
       } else {
@@ -925,6 +930,7 @@ export class App {
   /** 把当前这支丢进缸里，落点随机。 */
   private dropButt(): void {
     if (!this.cigarette) return
+    this.dropAsh(undefined, true)
     const angle = Math.random() * Math.PI * 2
     const offset = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)).multiplyScalar(1.6)
     this.addButt(this.cigarette.sim.remainingMm, offset)
@@ -1097,16 +1103,47 @@ export class App {
     this.wake(2)
   }
 
-  private dropAsh(lengthMm = this.cigarette?.sim.dropAsh() ?? 0): void {
+  /** 烟的样子跟上燃烧状态。灰往下垂，平放在桌面上时有桌面托着。 */
+  private refreshCigarette(): void {
+    const c = this.cigarette
+    if (!c) return
+    const near = c.atLips || this.nearLips
+    const flat = !near && c.notch === null && !c.planted && this.press?.target !== 'cigarette'
+    c.view.update(c.sim, this.time, flat ? null : near ? SCREEN_DOWN : DOWN)
+  }
+
+  /** 嘴边的烟用另一个镜头画，换算成桌面上屏幕位置相同的一点。 */
+  private overTable(world: THREE.Vector3): THREE.Vector3 {
+    return this.nearLips ? this.toWorld(this.cigarettePx(world), 4) : world
+  }
+
+  /** intoTray：不管烟在哪，灰都落进缸里。 */
+  private dropAsh(lengthMm = this.cigarette?.sim.dropAsh() ?? 0, intoTray = false): void {
     if (!this.cigarette || lengthMm < 0.3) return
-    const at = this.cigarette.view.tip(new THREE.Vector3())
+    const { view } = this.cigarette
+    this.refreshCigarette()
+    const at = this.overTable(view.tip(new THREE.Vector3()))
     // 烟在缸上方弹，灰就落进缸里，不用对准
     const resting = this.cigarette.notch !== null && !this.cigarette.atLips && this.press?.target !== 'cigarette'
-    if (resting || (this.draggingCigarette && this.trayDistance() < T.tray.restLeave)) {
+    const caught = intoTray || resting || (this.draggingCigarette && this.trayDistance() < T.tray.restLeave)
+    this.tap = 1
+    if (lengthMm >= T.ashChunkMm) {
+      // 整截断下来，从烟头前面往下掉
+      const axis = UP.clone().applyQuaternion(view.root.quaternion)
+      const from = this.nearLips ? at : at.clone().addScaledVector(axis, lengthMm / 20)
+      const to = from.clone()
+      if (caught) {
+        to.sub(this.ashtray.center).setY(0).clampLength(0, 2.2).add(this.ashtray.center)
+        // 从缸外进来的，得先高过缸沿
+        if (from.distanceTo(to.clone().setY(from.y)) > 1.5) from.y = Math.max(from.y, Ashtray.rimY + 1.5)
+      }
+      this.chunks.drop(from, to, view.root.quaternion, lengthMm, view.root.scale.x)
+      return
+    }
+    if (caught) {
       const inside = at.clone().sub(this.ashtray.center).setY(0).clampLength(0, 2.6).add(this.ashtray.center)
       at.set(inside.x, Math.max(at.y, Ashtray.floorY + 1), inside.z)
     }
-    this.tap = 1
     this.ash.spawn(at, Math.min(34, Math.ceil(4 + lengthMm * 1.6)), 0.1 + Math.min(lengthMm, 14) * 0.012, 14, 4)
     this.sound.ash()
   }
@@ -1293,7 +1330,7 @@ export class App {
     const using = this.press ? this.press.target : this.hover
     // 拿着没点的烟靠近时也翻开，好放回去
     const returning =
-      this.draggingCigarette && c?.sim.state === 'fresh' && this.pointer.distanceTo(this.at.pack) < 9 * this.scale
+      this.draggingCigarette && c?.sim.pristine === true && this.pointer.distanceTo(this.at.pack) < 9 * this.scale
     this.pack.update(dt, using === 'pack' || using === 'sticks' || returning)
 
     const lighterTarget = this.toWorld(this.at.lighter, held('lighter'))
@@ -1341,11 +1378,11 @@ export class App {
       this.lighting = true
     } else if (this.draggingCigarette) {
       const distance = Math.min(tipPx.distanceTo(flamePx), this.pointer.distanceTo(flamePx)) / this.scale
-      this.lighting = distance < T.igniteCigaretteCm
+      this.lighting = distance < (wasLighting ? T.igniteCigaretteLeaveCm : T.igniteCigaretteCm)
       if (this.lighting && !wasLighting) this.sound.lighter()
     }
 
-    if (this.lighting && this.lighter.power > 0.5 && c.sim.applyFlame(dt)) this.sound.catchFire()
+    if (this.lighting && this.lighter.power > 0.5 && c.sim.applyFlame(dt, c.atLips)) this.sound.catchFire()
   }
 
   private flameOffset(): THREE.Vector3 {
@@ -1372,6 +1409,7 @@ export class App {
       (sim !== undefined && (sim.lit || sim.heat > 0.02)) ||
       this.lighter.power > 0.02 ||
       this.ash.busy ||
+      this.chunks.busy ||
       this.sparks.busy ||
       this.halves.length > 0 ||
       this.falling.length > 0 ||
@@ -1388,7 +1426,7 @@ export class App {
     }
     requestAnimationFrame(this.frame)
     // 只是搁着烧的时候 30 帧足够
-    const calm = !this.press && now > this.livelyUntil && !this.ash.busy && !this.sparks.busy && !this.nearLips && !this.cigarette?.atLips && this.lungs.smoke === 0 && this.shake < 0.01 && !this.rings.busy && this.halves.length === 0 && this.falling.length === 0 && this.tilt === 0 && this.breath.strength < 0.05
+    const calm = !this.press && now > this.livelyUntil && !this.ash.busy && !this.chunks.busy && !this.sparks.busy && !this.nearLips && !this.cigarette?.atLips && this.lungs.smoke === 0 && this.shake < 0.01 && !this.rings.busy && this.halves.length === 0 && this.falling.length === 0 && this.tilt === 0 && this.breath.strength < 0.05
     if (calm && now - this.lastFrame < 30) return
 
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrame) / 1000))
@@ -1413,6 +1451,11 @@ export class App {
     if (inhaling) this.mouth.copy(this.cigarettePx(c.view.root.position))
     this.lungs.update(dt, c?.sim.draw ?? 0, inhaling, this.press?.mode === 'exhale', this.breath.strength)
 
+    // 吸得用力，烟头偶尔蹦一粒火星
+    if (inhaling && c.sim.draw > 0.6 && Math.random() < dt * T.drawSparks) {
+      this.sparks.spawn(this.overTable(c.view.ember(new THREE.Vector3())), 1 + Math.round(Math.random()), 0.09, 34, 45)
+    }
+    if (this.chunks.update(dt)) this.sound.ash()
     this.ash.update(dt)
     this.sparks.update(dt)
     this.updateHalves(dt)
@@ -1450,7 +1493,7 @@ export class App {
     this.previousPointer.copy(this.pointer)
   }
 
-  /** 还在手里、嘴边，或正往缸沿上放：这时灰不会自己断，免得落在半路的桌面上。 */
+  /** 还在手里、嘴边，或正往缸沿上放：这时灰能撑得更长，免得落在半路的桌面上。 */
   private holding(c: NonNullable<App['cigarette']>): boolean {
     if (c.atLips || this.nearLips || this.press?.target === 'cigarette') return true
     return c.notch !== null && c.view.root.position.distanceTo(this.ashtray.restPose(c.notch).position) > 1
@@ -1461,16 +1504,17 @@ export class App {
     if (!c) return
     // 火苗正凑着烟头，点火进度由 updateIgnition 推进
     if (this.lighting && c.sim.lightable) {
-      c.view.update(c.sim, this.time)
+      this.refreshCigarette()
       return
     }
     const before = c.sim.burntMm
-    const { brokenAshMm, burntOut } = c.sim.advance(elapsed, elapsed < 1 && this.puffing, this.holding(c))
+    const { brokenAshMm, burntOut, caught } = c.sim.advance(elapsed, elapsed < 1 && this.puffing, this.holding(c))
+    if (caught) this.sound.catchFire()
     if (c.sim.burntMm > before) {
       this.habit.burn(c.sim.burntMm - before)
       this.ashtray.setStain(this.habit.stain)
     }
-    c.view.update(c.sim, this.time)
+    this.refreshCigarette()
     if (c.sim.lit) this.scorchTable(elapsed)
     for (const mm of brokenAshMm) this.dropAsh(mm)
     if (!burntOut) return
@@ -1482,7 +1526,6 @@ export class App {
       return
     }
     if (c.notch !== null) {
-      this.dropAsh()
       this.dropButt()
       this.updateHover()
     }

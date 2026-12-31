@@ -19,6 +19,10 @@ export class Cigarette {
   draw = 0
   /** 点火进度 0..1 */
   ignition = 0
+  /** 被火燎黑过，熄了也不会变回新的 */
+  singed = false
+  /** 这一次拿开火苗后，火星燃开还是熄灭的分界 */
+  private tip: number = T.igniteTip
 
   get remainingMm(): number {
     return Math.max(0, T.tobaccoMm - this.burntMm)
@@ -28,35 +32,56 @@ export class Cigarette {
     return this.state === 'lit'
   }
 
+  /** 完全没碰过火，还能塞回烟盒 */
+  get pristine(): boolean {
+    return this.state === 'fresh' && !this.singed
+  }
+
   get lightable(): boolean {
     return this.state === 'fresh' || this.state === 'out'
   }
 
-  /** 火苗凑着烟头。返回 true 表示这一刻点着了。 */
-  applyFlame(dt: number): boolean {
+  /** 火苗凑着烟头，越烧越亮。返回 true 表示这一刻点着了。 */
+  applyFlame(dt: number, atLips: boolean): boolean {
     if (!this.lightable) return false
-    this.ignition = Math.min(1, this.ignition + dt / T.igniteS)
-    this.heat = this.ignition * 0.8
+    this.ignition = Math.min(1, this.ignition + (dt * (atLips ? T.igniteLipsBoost : 1)) / T.igniteS)
+    if (this.ignition > 0.15) this.singed = true
+    this.tip = T.igniteTip + (Math.random() * 2 - 1) * T.igniteTipJitter
+    this.glow(dt, 10)
     if (this.ignition < 1) return false
     this.state = 'lit'
     return true
   }
 
+  /** 没完全点着时，火星的亮度跟着点火进度走。 */
+  private glow(seconds: number, rate: number): void {
+    const target = 0.85 * this.ignition ** 1.4
+    this.heat += (target - this.heat) * (1 - Math.exp(-seconds * rate))
+  }
+
   /**
-   * 推进 seconds 秒。held：拿在手里或含着，灰再长也不会自己断。
-   * 返回自己断掉的烟灰长度，以及是否刚好在这段时间里烧完。
+   * 推进 seconds 秒。held：拿在手里或含着，灰能撑得更长才断。
+   * 返回自己断掉的烟灰长度，以及是否刚好在这段时间里烧完、或火星自己燃开点着了。
    */
-  advance(seconds: number, drawing: boolean, held: boolean): { brokenAshMm: number[]; burntOut: boolean } {
-    const result = { brokenAshMm: [] as number[], burntOut: false }
+  advance(seconds: number, drawing: boolean, held: boolean): { brokenAshMm: number[]; burntOut: boolean; caught: boolean } {
+    const result = { brokenAshMm: [] as number[], burntOut: false, caught: false }
 
     const target = drawing && this.lit ? 1 : 0
     const step = Math.min(1, seconds / T.drawRampS)
     this.draw += (target - this.draw) * step
 
     if (!this.lit) {
-      // 没点着就移开火苗，烟头慢慢凉下来
-      this.heat *= Math.exp(-seconds * 3)
-      if (this.lightable) this.ignition = Math.max(0, this.ignition - seconds * 0.4)
+      // 提前拿开火苗：烧得够久，火星自己慢慢燃开；不够就暗下去，熄灭
+      if (this.ignition > 0) {
+        const away = this.ignition - this.tip
+        const speed = away * 0.8 + (away > 0 ? 0.12 : -0.12)
+        this.ignition = Math.min(1, Math.max(0, this.ignition + speed * seconds))
+      }
+      this.glow(seconds, 3)
+      if (this.ignition === 1) {
+        this.state = 'lit'
+        result.caught = true
+      }
       return result
     }
 
@@ -67,8 +92,9 @@ export class Cigarette {
     const burn = Math.min(limit, (T.smoulderMmPerS + T.drawMmPerS * this.draw) * seconds)
     this.burntMm += burn
     this.ashMm += burn
-    while (!held && this.ashMm > T.ashMaxMm) {
-      const piece = T.ashMaxMm * 0.8
+    const max = held ? T.ashHeldMaxMm : T.ashMaxMm
+    while (this.ashMm > max) {
+      const piece = max * 0.8
       this.ashMm -= piece
       result.brokenAshMm.push(piece)
     }
