@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { T } from '../tuning'
 import type { Bits } from './bits'
 import { createAshPiece } from './cigaretteView'
+import { Ashtray } from './props'
 
 interface Chunk {
   root: THREE.Group
@@ -47,9 +48,9 @@ export class AshChunks {
     })
   }
 
-  /** 返回这一刻有没有灰落地。 */
-  update(dt: number): boolean {
-    const before = this.chunks.length
+  /** 返回这一刻灰落在了哪；没有落地的是 null。 */
+  update(dt: number): 'tray' | 'table' | null {
+    let landed: 'tray' | 'table' | null = null
     this.chunks = this.chunks.filter((chunk) => {
       const { root, from, to, spin } = chunk
       chunk.t = Math.min(1, chunk.t + dt / chunk.seconds)
@@ -60,6 +61,7 @@ export class AshChunks {
       root.scale.setScalar(THREE.MathUtils.lerp(chunk.scale, 1, chunk.t))
       if (chunk.t < 1) return true
       this.shatter(chunk)
+      landed = to.y > Ashtray.floorY ? 'tray' : 'table'
       root.removeFromParent()
       for (const mesh of root.children as THREE.Mesh[]) {
         mesh.geometry.dispose()
@@ -67,7 +69,7 @@ export class AshChunks {
       }
       return false
     })
-    return this.chunks.length < before
+    return landed
   }
 
   /** 沿着这截灰的长度碎开：几块大的，一片细的。 */

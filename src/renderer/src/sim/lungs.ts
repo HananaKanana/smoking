@@ -6,6 +6,8 @@ export class Lungs {
   smoke = 0
   /** 当前呼气力度 0..1 */
   exhaling = 0
+  /** 这一口吸得多深 0..1，决定吐得多重 */
+  depth = 0
   private heldS = 0
   private inhaling = false
   private releasing = false
@@ -19,6 +21,7 @@ export class Lungs {
   blowRing(): boolean {
     if (!this.wantsExhale) return false
     this.smoke = Math.max(0, this.smoke - T.ring.smoke)
+    this.depth = this.smoke
     this.heldS = 0
     this.releasing = false
     return true
@@ -39,6 +42,7 @@ export class Lungs {
     this.inhaling = inhaleHeld
     if (inhaleHeld) {
       this.smoke = Math.min(1, this.smoke + (draw * dt) / T.inhaleFullS)
+      this.depth = this.smoke
       this.heldS = 0
       this.releasing = false
       this.exhaling = 0

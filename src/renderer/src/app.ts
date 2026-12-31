@@ -53,6 +53,8 @@ const PROPS = ['ashtray', 'pack', 'lighter'] as const
 const MAX_BUTTS = 30
 const STORAGE_KEY = 'positions'
 const BUTTS_KEY = 'butts'
+const ASH_KEY = 'ash'
+const CIGARETTE_KEY = 'cigarette'
 /** 从缸里倒出去的东西往屏幕下方掉；先朝镜头抬高，免得穿过别的物件 */
 const SCREEN_DOWN = SCREEN_UP.clone().negate()
 const DUMP_LIFT = TO_CAMERA.clone().multiplyScalar(15)
@@ -150,6 +152,10 @@ export class App {
   private puffSpot = new THREE.Vector2(-1000, -1000)
   /** 弹灰时烟头往下一点的幅度 */
   private tap = 0
+  private trayStyle: TrayStyle = 'ceramic'
+  /** 刚掐灭的地方（相对缸中心）还冒着的余烟，left 是剩下几秒 */
+  private stubWisp: { offset: THREE.Vector3; left: number } | null = null
+  private savedCigarette = ''
 
   private pointer = new THREE.Vector2(-1000, -1000)
   private previousPointer = new THREE.Vector2(-1000, -1000)
@@ -188,6 +194,10 @@ export class App {
     this.warmUp()
     if (!this.loadPositions()) this.goHome()
     this.loadButts()
+    this.loadAsh()
+    this.loadCigarette()
+    window.setInterval(() => this.persist(), 2000)
+    window.addEventListener('pagehide', () => this.persist())
     this.ashtray.setStain(this.habit.stain)
     // 画面停着的时候也留意：焦痕该长好了、有人在吹灰
     window.setInterval(() => {
@@ -211,6 +221,7 @@ export class App {
   // ————————————————————— 菜单命令 —————————————————————
 
   setTrayStyle(style: TrayStyle): void {
+    this.trayStyle = style
     this.ashtray.setStyle(style)
     this.wake()
   }
@@ -336,6 +347,7 @@ export class App {
       Object.entries(this.at).map(([prop, p]) => [prop, [p.x / this.width, p.y / this.height]])
     )
     localStorage.setItem(STORAGE_KEY, JSON.stringify(saved))
+    this.persist()
     this.wake()
   }
 
@@ -833,18 +845,23 @@ export class App {
     const full = this.butts.length >= T.tray.fullButts
     if (this.habit.left > 0 && !full) return true
     if (full) this.shake = 1.6
+    if (this.habit.left === 0) this.pack.showNote(this.habit.tomorrow)
     this.sound.rest()
     this.wake(2)
     return false
   }
 
-  private takeCigarette(): void {
+  private addCigarette(sim: Cigarette): NonNullable<App['cigarette']> {
     const view = new CigaretteView()
-    const sim = new Cigarette()
-    view.root.position.copy(this.pack.root.position).setY(5)
     view.update(sim, this.time)
     this.scene.add(view.root)
     this.cigarette = { sim, view, notch: null, lying: this.besidePack(), planted: null, atLips: false, puffed: false }
+    return this.cigarette
+  }
+
+  private takeCigarette(): void {
+    const { view } = this.addCigarette(new Cigarette())
+    view.root.position.copy(this.pack.root.position).setY(5)
     this.habit.take()
     this.pack.setLeft(this.habit.left)
     this.sound.pull()
@@ -918,11 +935,12 @@ export class App {
     this.smoke.addDensity(uv, uv, 1.3, 0.9 * unit, false)
     this.smoke.addVelocity(uv, uv, 0, 18 * unit, 1.4 * unit)
     this.sound.out()
+    this.stubWisp = { offset, left: T.stubWispS }
     this.shake = 1
     this.finishPress()
     if (c.sim.state === 'dead') this.removeCigarette()
     this.updateHover()
-    this.livelyUntil = performance.now() + 4000
+    this.livelyUntil = performance.now() + (T.stubWispS + 2) * 1000
     // 等烟散完再停止绘制，免得残烟定在半空
     this.wake(12)
   }
@@ -976,6 +994,55 @@ export class App {
     localStorage.setItem(BUTTS_KEY, JSON.stringify(saved))
   }
 
+  /** 正抽着的那支和散落的灰，关掉再开也还在。 */
+  private persist(): void {
+    const ash = this.ash.save()
+    if (ash) localStorage.setItem(ASH_KEY, JSON.stringify(ash))
+    const c = this.cigarette
+    if (!c) return
+    const { state, burntMm, ashMm, singed } = c.sim
+    const saved = JSON.stringify({
+      state,
+      burntMm,
+      ashMm,
+      singed,
+      notch: c.notch,
+      planted: c.planted?.toArray() ?? null,
+      lying: [c.lying.x / this.width, c.lying.y / this.height]
+    })
+    if (saved === this.savedCigarette) return
+    this.savedCigarette = saved
+    localStorage.setItem(CIGARETTE_KEY, saved)
+  }
+
+  private loadAsh(): void {
+    try {
+      this.ash.load(JSON.parse(localStorage.getItem(ASH_KEY) ?? '[]'))
+    } catch {
+      // 存坏了就当桌面是干净的
+    }
+  }
+
+  private loadCigarette(): void {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CIGARETTE_KEY) ?? 'null') as Record<string, unknown> | null
+      const sim = saved && Cigarette.restore(saved)
+      if (!saved || !sim) return
+      const c = this.addCigarette(sim)
+      const numbers = (value: unknown, length: number): value is number[] =>
+        Array.isArray(value) && value.length === length && value.every(Number.isFinite)
+      if (numbers(saved.lying, 2)) c.lying.set(saved.lying[0] * this.width, saved.lying[1] * this.height)
+      if (numbers(saved.planted, 3) && sim.state === 'out') c.planted = new THREE.Vector3().fromArray(saved.planted)
+      else if (typeof saved.notch === 'number') c.notch = saved.notch
+      const pose = this.cigarettePose()
+      c.view.root.position.copy(pose.position)
+      c.view.root.quaternion.setFromUnitVectors(UP, pose.direction)
+      this.settle()
+    } catch {
+      // 存坏了就当没有这支
+    }
+  }
+
   private loadButts(): void {
     try {
       const saved = JSON.parse(localStorage.getItem(BUTTS_KEY) ?? '[]') as number[][]
@@ -999,6 +1066,7 @@ export class App {
     const c = this.cigarette
     const stub = c?.planted && this.press?.target !== 'cigarette' ? c : null
     this.ash.dump(SCREEN_DOWN, DUMP_LIFT, everything)
+    this.stubWisp = null
     const drop = (root: THREE.Group, position: THREE.Vector3): void => {
       root.position.copy(position).add(DUMP_LIFT)
       // 抬高后影子会落到别处，不要了
@@ -1100,6 +1168,8 @@ export class App {
     this.cigarette?.view.dispose()
     this.cigarette = null
     this.previousEmber = null
+    this.savedCigarette = ''
+    localStorage.removeItem(CIGARETTE_KEY)
     this.wake(2)
   }
 
@@ -1145,7 +1215,7 @@ export class App {
       at.set(inside.x, Math.max(at.y, Ashtray.floorY + 1), inside.z)
     }
     this.ash.spawn(at, Math.min(34, Math.ceil(4 + lengthMm * 1.6)), 0.1 + Math.min(lengthMm, 14) * 0.012, 14, 4)
-    this.sound.ash()
+    this.sound.ash(caught ? this.trayStyle : null)
   }
 
   /** 按住桌面上的灰或焦痕拖：像用手掌扫，灰扫到缸边就进缸、扫出屏幕就没了；焦痕来回擦几下就没了。 */
@@ -1163,7 +1233,7 @@ export class App {
       return x < 4 || y < 4 || x > this.width - 4 || y > this.height - 4
     })
     press.last.copy(this.pointer)
-    if (caught > 0) this.sound.ash()
+    if (caught > 0) this.sound.ash(this.trayStyle)
     if ((pushed > 0 || wiped) && Math.random() < dt * 14) this.sound.sweep()
   }
 
@@ -1415,6 +1485,7 @@ export class App {
       this.falling.length > 0 ||
       this.scorch.busy ||
       this.rings.busy ||
+      this.pack.noteOut ||
       performance.now() < this.awakeUntil
     )
   }
@@ -1455,7 +1526,8 @@ export class App {
     if (inhaling && c.sim.draw > 0.6 && Math.random() < dt * T.drawSparks) {
       this.sparks.spawn(this.overTable(c.view.ember(new THREE.Vector3())), 1 + Math.round(Math.random()), 0.09, 34, 45)
     }
-    if (this.chunks.update(dt)) this.sound.ash()
+    const landed = this.chunks.update(dt)
+    if (landed) this.sound.ash(landed === 'tray' ? this.trayStyle : null)
     this.ash.update(dt)
     this.sparks.update(dt)
     this.updateHalves(dt)
@@ -1469,7 +1541,7 @@ export class App {
       burning: c?.sim.lit ?? false,
       flame: this.lighter.power,
       // 真的在对着麦克风吹时，不用再放一遍呼气声
-      breath: this.breath.strength > 0.05 ? 0 : this.lungs.exhaling
+      breath: this.breath.strength > 0.05 ? 0 : this.lungs.exhaling * THREE.MathUtils.lerp(0.6, 1.25, this.lungs.depth)
     })
 
     this.updateGlow()
@@ -1680,6 +1752,20 @@ export class App {
       this.previousEmber = null
     }
 
+    if (this.stubWisp) {
+      // 掐灭后的余烟：越来越细，最后断断续续
+      const { offset } = this.stubWisp
+      this.stubWisp.left -= dt
+      const left = Math.max(0, this.stubWisp.left / T.stubWispS)
+      const pulse = THREE.MathUtils.clamp(left * 2.5 + 0.5 * Math.sin(this.time * 5) + 0.3 * Math.sin(this.time * 11), 0, 1)
+      const uv = this.toUv(this.toPx(offset.clone().add(this.ashtray.center).setY(Ashtray.floorY + 0.5)))
+      const radius = S.wispRadius * unit * (0.6 + 0.6 * left)
+      this.smoke.addDensity(uv, uv, S.wispRate * 0.9 * left ** 0.7 * pulse * dt, radius, false)
+      this.smoke.addVelocity(uv, uv, 0, S.wispSpeed * unit * Math.min(1, dt * 7), radius * 3)
+      if (this.stubWisp.left <= 0) this.stubWisp = null
+      this.wake(10)
+    }
+
     const power = this.lungs.exhaling
     if (power > 0.02) {
       // 气流又散又飘，不能是一根直柱子：直柱子会顶出一个对称的蘑菇头
@@ -1690,9 +1776,12 @@ export class App {
       from.x += ((Math.random() - 0.5) * 2.4 * unit) / (this.width / this.height)
       const reach = 1.5 * unit
       const to = new THREE.Vector2(from.x + (aim.x * reach) / (this.width / this.height), from.y + aim.y * reach)
-      const push = S.exhaleSpeed * unit * power * Math.min(1, dt * 10)
-      this.smoke.addDensity(from, to, S.exhaleRate * power * dt, S.exhaleRadius * unit, true)
-      this.smoke.addVelocity(from, to, aim.x * push, aim.y * push, S.exhaleRadius * 1.3 * unit)
+      // 小口轻飘飘的，大口又浓又远
+      const by = ([small, full]: readonly [number, number]): number => THREE.MathUtils.lerp(small, full, this.lungs.depth)
+      const radius = S.exhaleRadius * by(S.exhaleRadiusBy) * unit
+      const push = S.exhaleSpeed * by(S.exhaleSpeedBy) * unit * power * Math.min(1, dt * 10)
+      this.smoke.addDensity(from, to, S.exhaleRate * by(S.exhaleRateBy) * power * dt, radius, true)
+      this.smoke.addVelocity(from, to, aim.x * push, aim.y * push, radius * 1.3)
       this.wake(14)
     }
   }

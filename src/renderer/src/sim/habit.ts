@@ -40,6 +40,12 @@ export class Habit {
     return Math.max(0, allowance(this.quota, this.day) - this.taken)
   }
 
+  /** 明天的烟盒里会有几支。 */
+  get tomorrow(): number {
+    this.newDay()
+    return allowance(this.quota, this.day + 1)
+  }
+
   take(): void {
     this.newDay()
     this.taken++

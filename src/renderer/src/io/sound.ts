@@ -1,3 +1,14 @@
+import type { TrayStyle } from '../../../shared/bridge'
+
+/** 灰落在各种烟灰缸里：清脆的音高、余音多长、多响 */
+const TRAY_TONE: Record<TrayStyle, [frequency: number, seconds: number, volume: number]> = {
+  ceramic: [1350, 0.05, 0.03],
+  celadon: [1750, 0.08, 0.03],
+  black: [1150, 0.05, 0.03],
+  steel: [3100, 0.24, 0.022],
+  porcelain: [2250, 0.1, 0.028]
+}
+
 /** 全部声音实时合成，不带音频素材。 */
 
 interface Loop {
@@ -85,8 +96,15 @@ export class Sound {
     this.burst(2600, 0.02, 0.05)
   }
 
-  ash(): void {
-    this.burst(900, 0.07, 0.07)
+  /** 灰落地。tray 为 null 是落在桌面上，只有闷闷一声。 */
+  ash(tray: TrayStyle | null): void {
+    this.burst(tray === 'steel' ? 1500 : 900, 0.07, tray ? 0.06 : 0.07)
+    if (!tray) return
+    const [frequency, seconds, volume] = TRAY_TONE[tray]
+    const vary = 0.94 + Math.random() * 0.12
+    this.chime(frequency * vary, seconds, volume)
+    // 再高一点的泛音，不成整数倍才像敲在实物上
+    this.chime(frequency * vary * 2.76, seconds * 0.6, volume * 0.4)
   }
 
   /** 手扫过桌面 */
@@ -158,6 +176,19 @@ export class Sound {
     gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds)
     source.connect(filter).connect(gain).connect(this.master)
     source.start(at, Math.random() * 1.2, seconds + 0.05)
+  }
+
+  private chime(frequency: number, seconds: number, volume: number): void {
+    if (!this.ctx || !this.master) return
+    const at = this.ctx.currentTime
+    const osc = this.ctx.createOscillator()
+    osc.frequency.value = frequency
+    const gain = this.ctx.createGain()
+    gain.gain.setValueAtTime(volume, at)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds)
+    osc.connect(gain).connect(this.master)
+    osc.start(at)
+    osc.stop(at + seconds + 0.02)
   }
 
   private thump(frequency: number, seconds: number, volume: number): void {

@@ -7,6 +7,8 @@ interface Bit {
   velocity: THREE.Vector3
   rotation: THREE.Euler
   size: number
+  /** 颜色，存盘用 */
+  color: number
   life: number
   moving: boolean
   /** 落在烟灰缸里，跟着缸走 */
@@ -22,6 +24,8 @@ export class Bits {
   readonly mesh: THREE.InstancedMesh
   private bits: Bit[] = []
   private next = 0
+  /** 上次存盘之后有没有变过 */
+  private dirty = false
   private matrix = new THREE.Matrix4()
   private quaternion = new THREE.Quaternion()
   private scale = new THREE.Vector3()
@@ -43,12 +47,15 @@ export class Bits {
     for (let i = 0; i < count; i++) {
       const random = (): number => Math.random() - 0.5
       const index = this.next
+      const g = 0.2 + Math.random() * 0.4
+      const color = tint ? tint.clone().multiplyScalar(0.6 + g) : new THREE.Color(g, g * 0.985, g * 0.96)
       this.next = (this.next + 1) % this.capacity
       this.bits[index] = {
         position: at.clone().add(new THREE.Vector3(random(), random(), random()).multiplyScalar(0.5)),
         velocity: new THREE.Vector3(random() * spread, lift * Math.random(), random() * spread),
         rotation: new THREE.Euler(random() * 6, random() * 6, random() * 6),
         size: size * (0.35 + Math.random() * 0.75),
+        color: color.getHex(),
         life: this.kind === 'ash' ? Infinity : 0.25 + Math.random() * 0.45,
         moving: true,
         inTray: false,
@@ -56,13 +63,54 @@ export class Bits {
         falling: null
       }
       if (this.kind === 'ash') {
-        const g = 0.2 + Math.random() * 0.4
-        this.mesh.setColorAt(index, tint ? tint.clone().multiplyScalar(0.6 + g) : new THREE.Color(g, g * 0.985, g * 0.96))
+        this.mesh.setColorAt(index, color)
         if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
       }
       this.write(index)
     }
     this.mesh.count = this.bits.length
+  }
+
+  /** 落定的灰，存盘用。没变过就返回 null。缸里的灰相对缸中心记，跟着缸走。 */
+  save(): number[][] | null {
+    if (!this.dirty) return null
+    this.dirty = false
+    const round = (n: number): number => Math.round(n * 100) / 100
+    return this.bits
+      .filter((bit) => bit.size > 0 && !bit.moving && bit.life === Infinity)
+      .map(({ position, size, color, inTray }) => {
+        const p = inTray ? position.clone().sub(this.ashtray.center) : position
+        return [round(p.x), round(p.y), round(p.z), round(size), color, inTray ? 1 : 0]
+      })
+  }
+
+  load(saved: unknown): void {
+    if (!Array.isArray(saved)) return
+    for (const values of saved.slice(-this.capacity) as number[][]) {
+      if (!Array.isArray(values) || values.length !== 6 || !values.every(Number.isFinite)) continue
+      const [x, y, z, size, color, inTray] = values
+      const index = this.next
+      this.next = (this.next + 1) % this.capacity
+      const position = new THREE.Vector3(x, y, z)
+      if (inTray) position.add(this.ashtray.center)
+      this.bits[index] = {
+        position,
+        velocity: new THREE.Vector3(),
+        rotation: new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6),
+        size,
+        color,
+        life: Infinity,
+        moving: false,
+        inTray: inTray === 1,
+        hop: null,
+        falling: null
+      }
+      this.mesh.setColorAt(index, new THREE.Color(color))
+      this.write(index)
+    }
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
+    this.mesh.count = this.bits.length
+    this.dirty = false
   }
 
   update(dt: number): void {
@@ -265,6 +313,7 @@ export class Bits {
 
   private write(i: number): void {
     const bit = this.bits[i]
+    this.dirty = true
     this.scale.set(bit.size, bit.size * 0.6, bit.size)
     this.matrix.compose(bit.position, this.quaternion.setFromEuler(bit.rotation), this.scale)
     this.mesh.setMatrixAt(i, this.matrix)

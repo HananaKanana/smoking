@@ -24,6 +24,18 @@ export class Cigarette {
   /** 这一次拿开火苗后，火星燃开还是熄灭的分界 */
   private tip: number = T.igniteTip
 
+  /** 上次退出时留下的那支。当时点着的，现在已经灭了。 */
+  static restore(saved: Record<string, unknown>): Cigarette | null {
+    const { state, burntMm, ashMm, singed } = saved
+    if (typeof burntMm !== 'number' || !(burntMm >= 0 && burntMm <= T.tobaccoMm)) return null
+    const cigarette = new Cigarette()
+    cigarette.burntMm = burntMm
+    cigarette.ashMm = typeof ashMm === 'number' && ashMm >= 0 ? Math.min(ashMm, T.ashMaxMm) : 0
+    cigarette.singed = singed === true
+    if (state !== 'fresh') cigarette.extinguish()
+    return cigarette
+  }
+
   get remainingMm(): number {
     return Math.max(0, T.tobaccoMm - this.burntMm)
   }

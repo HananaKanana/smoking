@@ -395,6 +395,8 @@ function tornFoil(width: number, bottom: number, top: number): THREE.BufferGeome
   return new THREE.ShapeGeometry(shape)
 }
 
+const NOTE_HEIGHT = 4.4
+
 export class Pack {
   readonly root = new THREE.Group()
   /** 露出来的烟，从这里拖就是抽出一支 */
@@ -403,6 +405,11 @@ export class Pack {
   readonly hitbox: THREE.Mesh
   private lid = new THREE.Group()
   private opened = 0
+  /** 空盒里的小纸条：写着明天有几支，点空盒时升起来一会儿 */
+  private note: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>
+  private noteText = ''
+  private noteS = 0
+  private raised = 0
   private slots: [number, number][] = []
 
   constructor() {
@@ -510,11 +517,53 @@ export class Pack {
     this.sticks.castShadow = true
     this.sticks.receiveShadow = true
     this.root.add(this.sticks)
+
+    this.note = shadowed(
+      new THREE.Mesh(
+        new THREE.PlaneGeometry(4, NOTE_HEIGHT),
+        new THREE.MeshStandardMaterial({ roughness: 0.95, side: THREE.DoubleSide })
+      )
+    )
+    this.note.rotation.set(-0.12, 0, 0.03)
+    this.note.visible = false
+    this.root.add(this.note)
+  }
+
+  /** 盒子空了：翻开，升起写着明天支数的小纸条。 */
+  showNote(tomorrow: number): void {
+    const text = `明天 ${tomorrow} 支`
+    if (text !== this.noteText) {
+      this.noteText = text
+      const { material } = this.note
+      material.map?.dispose()
+      material.map = canvasTexture(512, Math.round((512 * NOTE_HEIGHT) / 4), (g, w, h) => {
+        g.fillStyle = '#f6efdc'
+        g.fillRect(0, 0, w, h)
+        g.fillStyle = '#3a3226'
+        g.font = '600 104px "Songti SC", "STSong", "SimSun", serif'
+        g.textAlign = 'center'
+        g.textBaseline = 'middle'
+        g.fillText(text, w / 2, 150)
+      })
+      material.needsUpdate = true
+    }
+    this.noteS = 4
+  }
+
+  /** 纸条还在外面。 */
+  get noteOut(): boolean {
+    return this.noteS > 0 || this.raised > 0.01
   }
 
   /** 光标移上来时翻开，平时合着。 */
   update(dt: number, open: boolean): void {
-    this.opened += ((open ? 1 : 0) - this.opened) * (1 - Math.exp(-dt * 11))
+    this.noteS = Math.max(0, this.noteS - dt)
+    this.raised += ((this.noteS > 0 && this.opened > 0.7 ? 1 : 0) - this.raised) * (1 - Math.exp(-dt * 7))
+    this.note.visible = this.raised > 0.01
+    this.note.position.y = THREE.MathUtils.lerp(4, 9, this.raised)
+    // 纸条收回去了再合盖，不会夹住
+    const wide = open || this.noteS > 0 || this.raised > 0.15
+    this.opened += ((wide ? 1 : 0) - this.opened) * (1 - Math.exp(-dt * 11))
     this.lid.rotation.x = this.opened * -1.95
   }
 

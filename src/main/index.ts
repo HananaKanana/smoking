@@ -89,6 +89,16 @@ function fitDisplay(): void {
   refreshMenu()
 }
 
+/** 以系统里登记的为准，不另外存：用户也可能在系统设置里改。 */
+function toggleLogin(): void {
+  const on = !app.getLoginItemSettings().openAtLogin
+  app.setLoginItemSettings({ openAtLogin: on })
+  refreshMenu()
+  if (app.getLoginItemSettings().openAtLogin === on) return
+  const where = process.platform === 'darwin' ? '系统设置 → 通用 → 登录项' : '任务管理器 → 启动应用'
+  void dialog.showMessageBox({ type: 'warning', message: `没有改成，请到「${where}」里设置。`, buttons: ['好'] })
+}
+
 function buildMenu(): Menu {
   const displays = screen.getAllDisplays()
   return Menu.buildFromTemplate([
@@ -171,6 +181,14 @@ function buildMenu(): Menu {
       }
     },
     { type: 'separator' },
+    {
+      label: '开机自动启动',
+      type: 'checkbox',
+      // 开发时登记的会是 Electron 自己
+      visible: app.isPackaged,
+      checked: app.isPackaged && app.getLoginItemSettings().openAtLogin,
+      click: toggleLogin
+    },
     { label: '退出', click: () => app.quit() }
   ])
 }

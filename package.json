@@ -1,6 +1,6 @@
 {
   "name": "smoking",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "戒烟辅助：模拟一支烟的完整过程",
   "main": "./out/main/index.js",

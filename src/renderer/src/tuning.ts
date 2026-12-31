@@ -184,6 +184,8 @@ export const T = {
   stubHoldS: 5,
   /** 掐灭后至少还剩这么长烟丝才能再点 */
   relightMinMm: 7,
+  /** 掐灭后余烟冒多久，越来越细 */
+  stubWispS: 5,
 
   // —— 烟雾 ——
   smoke: {
@@ -210,6 +212,10 @@ export const T = {
     /** 呼出的烟 */
     exhaleRate: 5,
     exhaleSpeed: 42,
-    exhaleRadius: 1.7
+    exhaleRadius: 1.7,
+    /** 一小口和满满一口：吐出来的速度、浓度、粗细各乘多少 */
+    exhaleSpeedBy: [0.5, 1.4],
+    exhaleRateBy: [0.65, 1.3],
+    exhaleRadiusBy: [0.7, 1.2]
   }
 } as const
