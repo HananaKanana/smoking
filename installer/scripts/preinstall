@@ -1,0 +1,4 @@
+#!/bin/bash
+# 升级前先退出正在运行的旧版
+pkill -f "/Applications/最后一支.app/Contents/MacOS/LastCigarette" 2>/dev/null || true
+exit 0

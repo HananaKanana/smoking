@@ -1,0 +1,33 @@
+appId: com.lastcigarette.app
+productName: 最后一支
+executableName: LastCigarette
+directories:
+  output: dist/work
+  buildResources: build
+# 画面代码已经打进 out/，不需要再带 node_modules
+files:
+  - out/**
+  - package.json
+electronLanguages: [zh_CN, zh-CN, en, en-US]
+npmRebuild: false
+publish: null
+
+# Mac 这里只出 .app，安装包由 installer/mac.sh 用 pkgbuild 打
+mac:
+  category: public.app-category.healthcare-fitness
+  target: dir
+  # 没有开发者证书，用临时签名
+  identity: '-'
+  hardenedRuntime: false
+  extendInfo:
+    # 只在菜单栏，不占程序坞
+    LSUIElement: true
+    NSMicrophoneUsageDescription: 用来检测对着麦克风吹气，只在本机分析，不录音。
+
+win:
+  target: nsis
+  artifactName: last-cigarette-${version}-win-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true

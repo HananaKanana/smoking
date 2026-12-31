@@ -1,0 +1,12 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+#stage { display: block; width: 100vw; height: 100vh; touch-action: none; }
+
+#mouth {
+  position: fixed;
+  left: calc(50% - 14px);
+  width: 28px;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+#mouth circle { fill: none; stroke: rgb(20 14 10 / 0.45); stroke-width: 7; }

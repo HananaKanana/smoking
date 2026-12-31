@@ -1,0 +1,27 @@
+{
+  "name": "smoking",
+  "version": "0.2.0",
+  "private": true,
+  "description": "戒烟辅助：模拟一支烟的完整过程",
+  "main": "./out/main/index.js",
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "typecheck": "tsc --noEmit",
+    "build": "pnpm run typecheck && electron-vite build",
+    "start": "electron-vite preview",
+    "dist": "bash installer/build-all.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "author": "The Last One"
+}

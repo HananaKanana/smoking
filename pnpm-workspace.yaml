@@ -1,0 +1,7 @@
+allowBuilds:
+  electron: true
+  esbuild: true
+  electron-winstaller: false
+# electron-builder 用到了 3.1 才有的接口，却允许装 3.0.0，打包会报错
+overrides:
+  'app-builder-lib>@electron/get': 3.1.0

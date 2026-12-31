@@ -1,0 +1,7 @@
+node_modules/
+out/
+dist/
+.DS_Store
+*.log
+# VS Code 插件自动生成
+.github/modernize/

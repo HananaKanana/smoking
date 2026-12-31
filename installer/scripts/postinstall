@@ -1,0 +1,8 @@
+#!/bin/bash
+# 程序只在菜单栏，装完直接替当前用户打开
+USER_NAME="$(stat -f %Su /dev/console)"
+USER_ID="$(id -u "$USER_NAME" 2>/dev/null || echo 0)"
+if [ "$USER_ID" -ge 500 ]; then
+    launchctl asuser "$USER_ID" sudo -u "$USER_NAME" open "/Applications/最后一支.app" || true
+fi
+exit 0
