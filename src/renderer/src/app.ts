@@ -16,7 +16,8 @@ import { Scorch } from './view/scorch'
 import { Smoke } from './view/smoke'
 
 type Prop = 'ashtray' | 'pack' | 'lighter'
-type Target = Prop | 'sticks' | 'cigarette' | 'ash'
+/** mouth = 含着烟时能点的地方：嘴边一片，和刚才点烟的位置 */
+type Target = Prop | 'sticks' | 'cigarette' | 'ash' | 'mouth'
 
 /** 一次按下到松开。pending = 还分不清是点、按住还是拖；spent = 动作已经完成，等着松开鼠标。 */
 interface Press {
@@ -142,6 +143,8 @@ export class App {
   private shake = 0
   /** 点一下烟后自动吸，还剩多少秒 */
   private autoPuff = 0
+  /** 点哪里开始抽这一口的。光标多半还停在那，原地再点就吐烟圈 */
+  private puffSpot = new THREE.Vector2(-1000, -1000)
   /** 弹灰时烟头往下一点的幅度 */
   private tap = 0
 
@@ -491,8 +494,16 @@ export class App {
     return this.toWorld(this.pointer, Ashtray.rimY).sub(this.ashtray.center).setY(0).length()
   }
 
+  /** 正抽着这一口：吸的时候也算，免得点穿到下面的软件。 */
+  private overMouth(inside: boolean): boolean {
+    const c = this.cigarette
+    return inside && c?.atLips === true && c.sim.lit && (this.autoPuff > 0 || this.lungs.smoke > 0)
+  }
+
   private findTarget(): Target | null {
+    if (this.overMouth(this.puffSpot.distanceTo(this.pointer) < T.ring.spotCm * this.scale)) return 'mouth'
     if (this.cigaretteDistance() < Math.max(9, this.scale * (this.cigarette?.atLips ? 2.2 : 0.8))) return 'cigarette'
+    if (this.overMouth(this.mouthDistance() < T.mouth.enter)) return 'mouth'
     this.toWorld(this.pointer) // 让射线对准光标
     if (this.raycaster.intersectObject(this.lighter.root, true).some((hit) => hit.object.visible)) return 'lighter'
     const packHits = this.raycaster.intersectObject(this.pack.root, true)
@@ -526,7 +537,7 @@ export class App {
       this.bridge.setInteractive(interactive)
     }
     const dragging = this.press?.mode === 'drag'
-    this.canvas.style.cursor = dragging ? 'grabbing' : this.hover ? 'grab' : 'default'
+    this.canvas.style.cursor = dragging ? 'grabbing' : this.hover === 'mouth' ? 'pointer' : this.hover ? 'grab' : 'default'
   }
 
   // ————————————————————— 输入 —————————————————————
@@ -569,7 +580,7 @@ export class App {
 
   private pressDown(target: Target): void {
     const origin =
-      target === 'cigarette' || target === 'ash' ? this.pointer : this.at[target === 'sticks' ? 'pack' : target]
+      target === 'cigarette' || target === 'ash' || target === 'mouth' ? this.pointer : this.at[target === 'sticks' ? 'pack' : target]
     this.press = {
       target,
       mode: 'pending',
@@ -607,6 +618,11 @@ export class App {
       this.updateCigarettePress(press, moved)
       return
     }
+    if (press.target === 'mouth') {
+      // 按住是慢慢呼，点一下是吐烟圈
+      if (press.mode === 'pending' && press.seconds > T.ring.clickS && this.lungs.wantsExhale) press.mode = 'exhale'
+      return
+    }
     if (press.target === 'ash') {
       this.sweepAsh(press, moved, dt)
       return
@@ -642,7 +658,7 @@ export class App {
     }
     if (press.mode === 'pending') {
       if (moved > T.dragPx) press.mode = 'drag'
-      else if (press.seconds > T.holdS) press.mode = this.lungs.wantsExhale ? 'exhale' : 'drag'
+      else if (press.seconds > (this.lungs.wantsExhale ? T.ring.clickS : T.holdS)) press.mode = this.lungs.wantsExhale ? 'exhale' : 'drag'
     }
     if (press.mode === 'exhale') {
       if (moved > T.exhaleDragPx) press.mode = 'drag'
@@ -686,6 +702,7 @@ export class App {
     if (press.target === 'lighter' && !this.lidShut) this.sound.lighterClose()
     if (press.target === 'cigarette' && press.mode === 'drag' && !this.cigarette?.atLips) this.putDown()
     if (completed && press.mode === 'pending' && (press.target === 'pack' || press.target === 'sticks')) this.clickPack()
+    if (completed && press.mode === 'pending' && press.target === 'mouth') this.blowRing()
     // 点一下烟：含着烟就吐个烟圈，否则抬手抽一口
     if (completed && press.mode === 'pending' && press.target === 'cigarette' && !this.blowRing()) this.toggleLips()
     if (completed && press.mode === 'pending' && press.target === 'ash') this.blowAsh()
@@ -713,6 +730,7 @@ export class App {
     if (!c.atLips) {
       c.atLips = true
       c.puffed = false
+      this.puffSpot.copy(this.pointer)
     } else if (!c.sim.lit) c.atLips = false
     this.wake(3)
   }
