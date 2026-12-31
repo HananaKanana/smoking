@@ -680,6 +680,7 @@ export class App {
     if (distance > T.mouth.leave && moved > T.mouth.enter * 0.5 * Math.min(this.width, this.height)) {
       c.atLips = false
       press.mode = 'drag'
+      this.softenEase()
       return
     }
     // 烟到了嘴边、手停稳了，就开始吸
@@ -1101,7 +1102,7 @@ export class App {
     const at = this.cigarette.view.tip(new THREE.Vector3())
     // 烟在缸上方弹，灰就落进缸里，不用对准
     const resting = this.cigarette.notch !== null && !this.cigarette.atLips && this.press?.target !== 'cigarette'
-    if (resting || (this.draggingCigarette && this.zone !== 'hand')) {
+    if (resting || (this.draggingCigarette && this.trayDistance() < T.tray.restLeave)) {
       const inside = at.clone().sub(this.ashtray.center).setY(0).clampLength(0, 2.6).add(this.ashtray.center)
       at.set(inside.x, Math.max(at.y, Ashtray.floorY + 1), inside.z)
     }
@@ -1175,14 +1176,20 @@ export class App {
     const bowl = r < (this.stubbing ? t.pullOut : before === 'bowl' ? t.bowlLeave : t.bowlEnter)
     const rest = r < (before === 'hand' ? t.restEnter : t.restLeave)
     this.zone = bowl && this.cigarette?.sim.lit ? 'bowl' : rest ? 'rest' : 'hand'
-    if (this.zone !== before) this.ease = 0
-    if (this.zone === 'hand') {
+    // 靠近缸时姿势本来就是渐变的，只有进出缸里才需要放慢
+    if (this.zone !== before && (this.zone === 'bowl' || before === 'bowl')) this.softenEase()
+    if (r >= t.restLeave) {
       this.hoverNotch = null
       return
     }
     const notch = this.ashtray.nearestNotch(this.toWorld(this.pointer, Ashtray.rimY), this.hoverNotch)
-    if (this.zone === 'rest' && this.hoverNotch !== null && notch !== this.hoverNotch) this.ease = 0
+    if (this.zone !== 'bowl' && this.hoverNotch !== null && notch !== this.hoverNotch) this.softenEase()
     this.hoverNotch = notch
+  }
+
+  /** 姿势要变一大截：先放慢一点再跟手，但不至于顿住。 */
+  private softenEase(): void {
+    this.ease = Math.min(this.ease, 0.4)
   }
 
   private cigarettePose(): Pose {
@@ -1227,16 +1234,21 @@ export class App {
         const length = view.length * (pressing ? 1 - this.stub * 0.16 : 1)
         return { position: tip.addScaledVector(direction, -length), direction }
       }
-      if (this.zone !== 'hand' && sim.state !== 'dead') {
-        // 预先摆成搁上去的样子，松手就落下
-        const pose = this.ashtray.restPose(this.hoverNotch ?? this.ashtray.nearestNotch(this.toWorld(this.pointer, Ashtray.rimY)))
-        pose.position.y += 1.1
-        return pose
-      }
       // 夹在指间：手快速移动时烟头会拖在后面
       const lag = this.velocity.clone().clampLength(0, 60).divideScalar(60)
       const direction = new THREE.Vector3(-0.75 - lag.x * 0.35, 0.3, -0.6 + lag.y * 0.35).normalize()
-      return { position: this.toWorld(this.pointer, this.carryHeight(this.pointer, null, 4.2)).addScaledVector(direction, -1.8), direction }
+      const position = this.toWorld(this.pointer, this.carryHeight(this.pointer, null, 4.2)).addScaledVector(direction, -1.8)
+      if (this.hoverNotch !== null && sim.state !== 'dead') {
+        // 越靠近缸越像搁上去的样子，松手就落下。中途烟头略抬，从缸沿上面转过去
+        const near = 1 - THREE.MathUtils.smoothstep(this.trayDistance(), T.tray.alignCm, T.tray.restLeave)
+        const rest = this.ashtray.restPose(this.hoverNotch)
+        rest.position.y += 1.1
+        const arch = 4 * near * (1 - near)
+        position.lerp(rest.position, near).y += arch * 0.8
+        direction.lerp(rest.direction, near).y += arch * 0.35
+        direction.normalize()
+      }
+      return { position, direction }
     }
 
     if (planted) {
@@ -1393,7 +1405,7 @@ export class App {
     this.breath.update(dt)
     this.moveObjects(dt)
     this.burn(elapsed)
-    this.detectFlick(dt)
+    this.detectFlick()
     this.updateStub(dt)
 
     const c = this.cigarette
@@ -1438,6 +1450,12 @@ export class App {
     this.previousPointer.copy(this.pointer)
   }
 
+  /** 还在手里、嘴边，或正往缸沿上放：这时灰不会自己断，免得落在半路的桌面上。 */
+  private holding(c: NonNullable<App['cigarette']>): boolean {
+    if (c.atLips || this.nearLips || this.press?.target === 'cigarette') return true
+    return c.notch !== null && c.view.root.position.distanceTo(this.ashtray.restPose(c.notch).position) > 1
+  }
+
   private burn(elapsed: number): void {
     const c = this.cigarette
     if (!c) return
@@ -1447,7 +1465,7 @@ export class App {
       return
     }
     const before = c.sim.burntMm
-    const { brokenAshMm, burntOut } = c.sim.advance(elapsed, elapsed < 1 && this.puffing)
+    const { brokenAshMm, burntOut } = c.sim.advance(elapsed, elapsed < 1 && this.puffing, this.holding(c))
     if (c.sim.burntMm > before) {
       this.habit.burn(c.sim.burntMm - before)
       this.ashtray.setStain(this.habit.stain)
@@ -1525,7 +1543,7 @@ export class App {
   }
 
   /** 短时间内快速来回甩：点着的弹烟灰，没点的折断；烟灰缸和打火机各有各的反应。 */
-  private detectFlick(dt: number): void {
+  private detectFlick(): void {
     if (this.press?.mode === 'drag') {
       if (this.press.target === 'ashtray') return this.shakeTray()
       if (this.press.target === 'lighter') return this.flickLighter()
@@ -1536,7 +1554,6 @@ export class App {
       this.lastFastMove.set(0, 0)
       return
     }
-    const speed = this.velocity.length()
     const overTray = c.sim.state !== 'fresh' && this.zone !== 'hand'
     this.countReversals(overTray ? T.trayFlickSpeed : T.flickSpeed, T.flickWindowS * (c.sim.state === 'fresh' ? 2 : 1))
     if (c.sim.state === 'fresh') {
@@ -1546,10 +1563,7 @@ export class App {
     if (this.reversals.length >= (overTray ? T.trayFlickReversals : T.flickReversals)) {
       this.reversals.length = 0
       if (c.sim.ashMm > (overTray ? 0.9 : 1.2)) this.dropAsh()
-      return
     }
-    const loose = c.sim.ashMm - T.ashLooseMm
-    if (loose > 0 && speed > 12 && Math.random() < (loose / 12) * (speed / 30) * dt) this.dropAsh()
   }
 
   /** 拿着点燃的烟在缸里停住就慢慢往下插，手一动又抬起来；插进去后转圈（或来回碾）熄灭。 */
@@ -1618,7 +1632,7 @@ export class App {
       this.smoke.addDensity(this.previousEmber ?? uv, uv, S.wispRate * strength * dt, radius, false)
       this.smoke.addVelocity(uv, uv, 0, S.wispSpeed * unit * Math.min(1, dt * 9), radius * 3)
       this.previousEmber = uv
-      this.wake(8)
+      this.wake(10)
     } else {
       this.previousEmber = null
     }
@@ -1636,7 +1650,7 @@ export class App {
       const push = S.exhaleSpeed * unit * power * Math.min(1, dt * 10)
       this.smoke.addDensity(from, to, S.exhaleRate * power * dt, S.exhaleRadius * unit, true)
       this.smoke.addVelocity(from, to, aim.x * push, aim.y * push, S.exhaleRadius * 1.3 * unit)
-      this.wake(12)
+      this.wake(14)
     }
   }
 

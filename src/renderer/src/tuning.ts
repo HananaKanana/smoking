@@ -45,9 +45,7 @@ export const T = {
   exhaleFullS: 3.6,
 
   // —— 烟灰 ——
-  /** 超过这个长度，手里一动就可能掉 */
-  ashLooseMm: 9,
-  /** 超过这个长度，搁着也会自己断 */
+  /** 搁着时超过这个长度会自己断。拿在手里、含着时不会掉，只有弹才掉 */
   ashMaxMm: 24,
   /** 点着的烟直接放在桌面上，把屏幕烧焦 */
   scorch: {
@@ -143,6 +141,8 @@ export const T = {
     notchStickiness: 0.5,
     /** 换姿势时用多久从慢到跟手 */
     easeS: 0.5,
+    /** 烟靠近缸时，从这么远（restLeave）到这么近（cm）渐渐转成搁上去的样子 */
+    alignCm: 5,
     /** 攒到这么多烟头就满了，倒掉才能再拿烟 */
     fullButts: 12,
     /** 拎着缸来回甩：速度（cm/秒）、时间窗内折返几次就倒干净 */
@@ -169,6 +169,14 @@ export const T = {
 
   // —— 烟雾 ——
   smoke: {
+    /** 看起来多浓：只管画面，不影响烟怎么飘。青烟、呼出的烟各一个，再加最浓时的不透明度 */
+    wispThickness: 1.9,
+    exhaleThickness: 2.2,
+    maxOpacity: 0.88,
+    /** 越大，薄的地方越通透，只有烟芯浓；为 0 时整片一起变浓，会糊成一块 */
+    thinness: 0.35,
+    /** 厚烟背光一侧暗多少 */
+    shade: 0.3,
     velocityRes: 256,
     dyeRes: 1080,
     pressureIterations: 22,

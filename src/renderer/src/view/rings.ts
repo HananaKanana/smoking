@@ -23,7 +23,7 @@ void main() {
   vec2 around = vec2(cos(angle), sin(angle));
   float n = fbm(around * 2.2 + vec2(uSeed, uTime * 1.2));
   float d = abs(length(vP) - 0.68 - (n - 0.5) * 0.1);
-  float a = exp(-d * d * 90.0) * (0.55 + 0.6 * n) * uAlpha;
+  float a = exp(-d * d * 90.0) * min(0.4 + n, 1.0) * uAlpha;
   vec3 color = mix(vec3(0.66, 0.69, 0.75), vec3(0.93, 0.93, 0.92), smoothstep(-0.7, 0.7, vP.y - vP.x));
   gl_FragColor = vec4(color * a, a);
 }

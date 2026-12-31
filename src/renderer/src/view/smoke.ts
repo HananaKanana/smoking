@@ -149,7 +149,8 @@ void main() {
 const COMPOSITE = /* glsl */ `
 varying vec2 vUv;
 uniform sampler2D uDye;
-uniform vec2 uTexel;
+uniform vec2 uTexel, uThickness;
+uniform float uMaxOpacity, uThinness, uShade;
 float total(vec2 uv) { vec2 d = texture2D(uDye, uv).xy; return d.x + d.y; }
 void main() {
   vec2 d = texture2D(uDye, vUv).xy;
@@ -160,7 +161,14 @@ void main() {
   // 呼出的烟是一片薄雾，明暗太强会像浮雕
   float light = clamp(0.94 + slope * mix(0.8, 0.22, exhaled), 0.7, 1.15);
   vec3 tint = mix(vec3(0.66, 0.73, 0.84), vec3(0.86, 0.85, 0.83), exhaled);
-  float alpha = (1.0 - exp(-sum * 0.95)) * 0.82;
+  // 朝灯的方向看隔着多少烟：厚的地方背光面柔和地暗下去，浓了也有层次
+  vec2 toLamp = vec2(-uTexel.x, uTexel.y);
+  float cover = (total(vUv + toLamp * 5.0) + total(vUv + toLamp * 12.0) + total(vUv + toLamp * 24.0)) / 3.0;
+  light *= 1.0 - uShade * (1.0 - exp(-cover * 0.8));
+  // 薄边和细丝保持通透，只把烟芯加浓
+  float thick = dot(d, uThickness);
+  thick *= thick / (thick + uThinness + 1e-4);
+  float alpha = (1.0 - exp(-thick)) * uMaxOpacity;
   gl_FragColor = vec4(tint * light * alpha, alpha);
 }
 `
@@ -260,7 +268,11 @@ export class Smoke {
   })
   private composite = pass(COMPOSITE, {
     uDye: { value: null },
-    uTexel: { value: this.dyeTexel }
+    uTexel: { value: this.dyeTexel },
+    uThickness: { value: new THREE.Vector2(T.smoke.wispThickness, T.smoke.exhaleThickness) },
+    uMaxOpacity: { value: T.smoke.maxOpacity },
+    uThinness: { value: T.smoke.thinness },
+    uShade: { value: T.smoke.shade }
   })
 
   constructor(private renderer: THREE.WebGLRenderer) {

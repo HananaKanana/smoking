@@ -43,10 +43,10 @@ export class Cigarette {
   }
 
   /**
-   * 推进 seconds 秒。
+   * 推进 seconds 秒。held：拿在手里或含着，灰再长也不会自己断。
    * 返回自己断掉的烟灰长度，以及是否刚好在这段时间里烧完。
    */
-  advance(seconds: number, drawing: boolean): { brokenAshMm: number[]; burntOut: boolean } {
+  advance(seconds: number, drawing: boolean, held: boolean): { brokenAshMm: number[]; burntOut: boolean } {
     const result = { brokenAshMm: [] as number[], burntOut: false }
 
     const target = drawing && this.lit ? 1 : 0
@@ -67,7 +67,7 @@ export class Cigarette {
     const burn = Math.min(limit, (T.smoulderMmPerS + T.drawMmPerS * this.draw) * seconds)
     this.burntMm += burn
     this.ashMm += burn
-    while (this.ashMm > T.ashMaxMm) {
+    while (!held && this.ashMm > T.ashMaxMm) {
       const piece = T.ashMaxMm * 0.8
       this.ashMm -= piece
       result.brokenAshMm.push(piece)
